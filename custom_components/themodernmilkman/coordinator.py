@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import datetime, timedelta
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -38,12 +39,19 @@ def handle_status_code(status_code):
 class TMMCoordinator(DataUpdateCoordinator):
     """The Modern Milkman coordinator."""
 
-    def __init__(self, hass: HomeAssistant, session, data) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        session,
+        data,
+        config_entry: ConfigEntry | None = None,
+    ) -> None:
         """Initialize coordinator."""
 
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             # Name of the data. For logging purposes.
             name="The Modern Milkman",
             # Polling interval. Will only be polled if there are subscribers.
@@ -166,6 +174,8 @@ class TMMLoginCoordinator(DataUpdateCoordinator):
         super().__init__(
             hass,
             _LOGGER,
+            # Used during the config flow, before a config entry exists.
+            config_entry=None,
             # Name of the data. For logging purposes.
             name="The Modern Milkman",
             # Polling interval. Will only be polled if there are subscribers.

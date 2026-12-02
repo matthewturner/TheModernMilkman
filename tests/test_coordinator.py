@@ -1,5 +1,6 @@
 """Tests for The Modern Milkman coordinator."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -69,10 +70,10 @@ def _make_coordinator(hass):
 
 
 @pytest.fixture
-def hass(event_loop):
+async def hass():
     """Minimal HomeAssistant-like object for coordinator tests."""
     hass = MagicMock()
-    hass.loop = event_loop
+    hass.loop = asyncio.get_running_loop()
     hass.async_add_executor_job = AsyncMock()
     return hass
 

@@ -24,7 +24,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass_data = dict(entry.data)
 
     session = async_get_clientsession(hass)
-    coordinator = TMMCoordinator(hass, session, entry.data)
+    coordinator = TMMCoordinator(hass, session, entry.data, config_entry=entry)
     await coordinator.async_config_entry_first_refresh()
     hass_data[CONF_COORDINATOR] = coordinator
 
