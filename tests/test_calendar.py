@@ -23,6 +23,7 @@ from custom_components.themodernmilkman.const import (
     DOMAIN,
 )
 from homeassistant.components.calendar import CalendarEvent
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 
@@ -725,6 +726,135 @@ async def test_coordinator_listener_skips_update_when_unknown_delivery():
         await tasks[0]
 
         mock_add.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# async_setup_entry – external calendar availability
+# ---------------------------------------------------------------------------
+
+
+def _set_calendar_state(hass, entity_id, state):
+    """Make hass.states.get return a state object (or None) for entity_id."""
+    if state is None:
+        hass.states.get.return_value = None
+        return None
+    state_obj = MagicMock()
+    state_obj.entity_id = entity_id
+    state_obj.state = state
+    hass.states.get.return_value = state_obj
+    return state_obj
+
+
+def test_async_setup_entry_defers_when_calendar_unavailable():
+    """Setup must not call calendar services for an entity that is still unavailable."""
+    hass, entry, _ = _make_setup_mocks(["calendar.milk"])
+    _set_calendar_state(hass, "calendar.milk", STATE_UNAVAILABLE)
+
+    with patch(
+        "custom_components.themodernmilkman.calendar.add_to_calendar",
+        new_callable=AsyncMock,
+    ) as mock_add, patch(
+        "custom_components.themodernmilkman.calendar.async_track_state_change_event"
+    ) as mock_track:
+        asyncio.run(async_setup_entry(hass, entry, MagicMock()))
+
+    mock_add.assert_not_called()
+    mock_track.assert_called_once()
+    assert mock_track.call_args[0][1] == ["calendar.milk"]
+
+
+def test_async_setup_entry_defers_when_calendar_entity_missing():
+    """Setup must not call calendar services for an entity that does not exist yet."""
+    hass, entry, _ = _make_setup_mocks(["calendar.milk"])
+    _set_calendar_state(hass, "calendar.milk", None)
+
+    with patch(
+        "custom_components.themodernmilkman.calendar.add_to_calendar",
+        new_callable=AsyncMock,
+    ) as mock_add, patch(
+        "custom_components.themodernmilkman.calendar.async_track_state_change_event"
+    ):
+        asyncio.run(async_setup_entry(hass, entry, MagicMock()))
+
+    mock_add.assert_not_called()
+
+
+def test_async_setup_entry_does_not_track_state_without_external_calendars():
+    """No state tracking is registered when only the built-in calendar is used."""
+    hass, entry, _ = _make_setup_mocks(["None"])
+
+    with patch(
+        "custom_components.themodernmilkman.calendar.async_track_state_change_event"
+    ) as mock_track:
+        asyncio.run(async_setup_entry(hass, entry, MagicMock()))
+
+    mock_track.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_calendar_becoming_available_triggers_sync():
+    """Once the external calendar leaves 'unavailable' the delivery is pushed to it."""
+    hass, entry, _ = _make_setup_mocks(["calendar.milk"])
+    _set_calendar_state(hass, "calendar.milk", STATE_UNAVAILABLE)
+
+    tasks = []
+    hass.async_create_task.side_effect = lambda coro: tasks.append(coro)
+
+    with patch(
+        "custom_components.themodernmilkman.calendar.add_to_calendar",
+        new_callable=AsyncMock,
+    ) as mock_add, patch(
+        "custom_components.themodernmilkman.calendar.async_track_state_change_event"
+    ) as mock_track:
+        await async_setup_entry(hass, entry, MagicMock())
+        mock_add.assert_not_called()
+
+        state_listener = mock_track.call_args[0][2]
+
+        old_state = MagicMock()
+        old_state.state = STATE_UNAVAILABLE
+        new_state = _set_calendar_state(hass, "calendar.milk", "off")
+        state_listener(
+            MagicMock(data={"old_state": old_state, "new_state": new_state})
+        )
+
+        assert len(tasks) == 1
+        await tasks[0]
+
+    mock_add.assert_called_once()
+    assert mock_add.call_args[0][1] == "calendar.milk"
+    assert isinstance(mock_add.call_args[0][2], CalendarEvent)
+
+
+@pytest.mark.asyncio
+async def test_calendar_state_listener_ignores_regular_state_changes():
+    """Ordinary on/off transitions or going unavailable must not re-sync."""
+    hass, entry, _ = _make_setup_mocks(["calendar.milk"])
+    _set_calendar_state(hass, "calendar.milk", "off")
+
+    tasks = []
+    hass.async_create_task.side_effect = lambda coro: tasks.append(coro)
+
+    with patch(
+        "custom_components.themodernmilkman.calendar.add_to_calendar",
+        new_callable=AsyncMock,
+    ), patch(
+        "custom_components.themodernmilkman.calendar.async_track_state_change_event"
+    ) as mock_track:
+        await async_setup_entry(hass, entry, MagicMock())
+        state_listener = mock_track.call_args[0][2]
+
+        off_state = MagicMock(state="off")
+        on_state = MagicMock(state="on")
+        unavailable_state = MagicMock(state=STATE_UNAVAILABLE)
+
+        state_listener(MagicMock(data={"old_state": off_state, "new_state": on_state}))
+        state_listener(
+            MagicMock(data={"old_state": on_state, "new_state": unavailable_state})
+        )
+        state_listener(MagicMock(data={"old_state": on_state, "new_state": None}))
+
+    assert tasks == []
 
 
 # ---------------------------------------------------------------------------

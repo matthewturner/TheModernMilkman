@@ -4,15 +4,21 @@ import asyncio
 from datetime import date, datetime, timedelta
 import hashlib
 import json
+import logging
 import uuid
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import (
+    EventStateChangedData,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -24,6 +30,19 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import TMMCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _is_calendar_available(hass: HomeAssistant, calendar_id: str) -> bool:
+    """Return True if the external calendar entity exists and is not unavailable.
+
+    At startup the entity registry restores registered entities as ``unavailable``
+    until their owning integration (e.g. ``local_calendar``) has finished loading,
+    so calling calendar services against them would log a warning and fail.
+    """
+    state = hass.states.get(calendar_id)
+    return state is not None and state.state != STATE_UNAVAILABLE
 
 
 def _get_next_delivery_event(coordinator_data: dict) -> CalendarEvent | None:
@@ -57,39 +76,64 @@ async def async_setup_entry(
         config.update(entry.options)
 
     calendars = entry.data[CONF_CALENDARS]
+    external_calendars = [
+        calendar_id for calendar_id in calendars if calendar_id != "None"
+    ]
 
     coordinator = hass.data[DOMAIN][entry.entry_id][CONF_COORDINATOR]
     calendar_update_lock = asyncio.Lock()
 
     sensors = [TMMCalendarSensor(coordinator, entry.title)]
 
-    next_event = _get_next_delivery_event(coordinator.data)
-    if next_event is not None:
-        for calendar_id in calendars:
-            if calendar_id != "None":
-                await add_to_calendar(
-                    hass, calendar_id, next_event, entry, calendar_update_lock
-                )
-
-    if "None" in calendars:
-        async_add_entities(sensors, update_before_add=True)
-
-    async def _async_update_external_calendars() -> None:
-        """Update external calendars with the latest delivery event."""
+    async def _async_sync_calendar(calendar_id: str) -> None:
+        """Push the latest delivery event to a single external calendar."""
         event = _get_next_delivery_event(coordinator.data)
         if event is None:
             return
-        for calendar_id in calendars:
-            if calendar_id != "None":
-                await add_to_calendar(
-                    hass, calendar_id, event, entry, calendar_update_lock
-                )
+        if not _is_calendar_available(hass, calendar_id):
+            _LOGGER.debug(
+                "Calendar %s is not available yet; deferring delivery sync",
+                calendar_id,
+            )
+            return
+        await add_to_calendar(hass, calendar_id, event, entry, calendar_update_lock)
+
+    async def _async_update_external_calendars() -> None:
+        """Update external calendars with the latest delivery event."""
+        for calendar_id in external_calendars:
+            await _async_sync_calendar(calendar_id)
+
+    await _async_update_external_calendars()
+
+    if "None" in calendars:
+        async_add_entities(sensors, update_before_add=True)
 
     @callback
     def _handle_coordinator_update() -> None:
         hass.async_create_task(_async_update_external_calendars())
 
     entry.async_on_unload(coordinator.async_add_listener(_handle_coordinator_update))
+
+    if external_calendars:
+
+        @callback
+        def _handle_calendar_state_change(
+            state_event: Event[EventStateChangedData],
+        ) -> None:
+            """Sync once an external calendar becomes available (e.g. after startup)."""
+            old_state = state_event.data["old_state"]
+            new_state = state_event.data["new_state"]
+            if new_state is None or new_state.state == STATE_UNAVAILABLE:
+                return
+            if old_state is not None and old_state.state != STATE_UNAVAILABLE:
+                return
+            hass.async_create_task(_async_sync_calendar(new_state.entity_id))
+
+        entry.async_on_unload(
+            async_track_state_change_event(
+                hass, external_calendars, _handle_calendar_state_change
+            )
+        )
 
 
 async def create_event(hass: HomeAssistant, service_data):

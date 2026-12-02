@@ -5,7 +5,7 @@
       "@jampez77"
     ],
     "config_flow": true,
-    "dependencies": [],
+    "dependencies": ["calendar"],
     "documentation": "https://github.com/jampez77/TheModernMilkman/",
     "homekit": {},
     "iot_class": "cloud_polling",
