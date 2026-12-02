@@ -1,5 +1,7 @@
 """The Modern Milkman calendar platform."""
 
+from __future__ import annotations
+
 import asyncio
 from datetime import date, datetime, timedelta
 import hashlib
@@ -15,10 +17,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import (
-    EventStateChangedData,
-    async_track_state_change_event,
-)
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -117,9 +116,7 @@ async def async_setup_entry(
     if external_calendars:
 
         @callback
-        def _handle_calendar_state_change(
-            state_event: Event[EventStateChangedData],
-        ) -> None:
+        def _handle_calendar_state_change(state_event: Event) -> None:
             """Sync once an external calendar becomes available (e.g. after startup)."""
             old_state = state_event.data["old_state"]
             new_state = state_event.data["new_state"]
